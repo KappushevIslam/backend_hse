@@ -5,8 +5,12 @@ import asyncpg
 _pool: asyncpg.Pool | None = None
 
 
-def _dsn() -> str:
+def dsn() -> str:
     return os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/hw")
+
+
+def _dsn() -> str:
+    return dsn()
 
 
 async def get_pool() -> asyncpg.Pool:

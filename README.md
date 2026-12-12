@@ -52,6 +52,25 @@ python3 -m pgmigrate -d db -t latest migrate
 curl -X POST http://127.0.0.1:8000/simple_predict -H 'Content-Type: application/json' -d '{"item_id": 1}'
 ```
 
+## Асинхронная модерация
+
+Клиент вызывает `POST /async_predict` с `{"item_id": 1}` и сразу получает `{"task_id": N, "status": "pending"}`. Обработчик в одной транзакции создает строку в `moderation_results` и событие в `outbox` с ключом `str(item_id)`, в Kafka не ходит. Если объявления нет, ответ 404. Результат забирается через `GET /moderation_result/{task_id}`: `{"task_id", "status", "is_violation", "error_message"}`. Ручки `/predict` и `/simple_predict` работают как раньше и через BackgroundTasks пишут аудит в `logs/predictions.jsonl`.
+
+Запуск окружения и процессов:
+
+```
+docker compose up -d --wait
+sh docker/redpanda/create_topics.sh
+python3 -m pgmigrate -d db -t latest migrate
+fastapi dev
+python -m jobs.outbox_relay
+python -m jobs.moderation_worker
+```
+
+Relay переносит события из `outbox` в топик `moderation.requests` и помечает их `published_at`, воркер группы `moderation-worker` делает предсказание той же логикой и сохраняет результат. Повторная доставка переживается через `processed_events`, временные ошибки повторяются до 3 раз с backoff, необработанные уходят в `moderation.requests.dlq`. Мониторинг: `python -m jobs.moderation_monitor`, расписание в `jobs/crontab.example`.
+
+Про аудит при перезапуске. Запись в `logs/predictions.jsonl` происходит после ответа, поэтому при перезапуске между ответом и записью строка теряется навсегда. Для задач модерации такой подход не годится: потеря означает невыполненную задачу без следа. Поэтому там запись в `outbox` идет в той же транзакции, что и создание задачи, и событие переживает любой перезапуск.
+
 ## Тесты
 
 ```

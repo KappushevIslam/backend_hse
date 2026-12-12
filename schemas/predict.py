@@ -21,3 +21,19 @@ class SimplePredictRequest(BaseModel):
     """Вход ручки simple_predict. По идентификатору данные догружаются из БД."""
 
     item_id: int = Field(ge=0, examples=[10])
+
+
+class AsyncPredictResponse(BaseModel):
+    """Ответ ручки async_predict. Задача принята, результат появится позже."""
+
+    task_id: int
+    status: str = "pending"
+
+
+class ModerationResultResponse(BaseModel):
+    """Ответ ручки moderation_result."""
+
+    task_id: int
+    status: str
+    is_violation: bool | None = None
+    error_message: str | None = None
