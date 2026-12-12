@@ -8,6 +8,7 @@ from repositories.database import get_pool
 from repositories.items import ItemRepository
 from repositories.moderation_tasks import MODERATION_REQUESTS_TOPIC, ModerationTaskRepository
 from repositories.outbox import OutboxRepository
+from repositories.prediction_cache import PredictionCache
 from schemas.predict import (
     AsyncPredictResponse,
     ModerationResultResponse,
@@ -19,6 +20,7 @@ from services.moderation import ModerationService
 
 router = APIRouter(tags=["predict"])
 service = ModerationService()
+cache = PredictionCache()
 
 
 @router.post(
@@ -117,9 +119,37 @@ async def moderation_result(task_id: int = Path(ge=0)) -> dict:
     try:
         pool = await get_pool()
         async with pool.acquire() as conn:
-            row = await ModerationTaskRepository(conn).get_by_id(task_id)
+            row = await ModerationTaskRepository(conn, cache).get_by_id(task_id)
     except Exception as exc:
         raise PredictionError("Не удалось получить результат модерации") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Задача не найдена")
     return row
+
+
+@router.post(
+    "/close",
+    summary="Закрытие объявления",
+    responses={
+        400: {"description": "Неверный формат входных данных"},
+        404: {"description": "Объявление не найдено"},
+        500: {"description": "Ошибка на уровне бизнес-логики"},
+    },
+)
+async def close_item(payload: SimplePredictRequest) -> dict:
+    """Помечает объявление закрытым и удаляет его предсказания из БД и кэша."""
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                closed = await ItemRepository(conn).set_closed(payload.item_id)
+                if closed is None:
+                    raise HTTPException(status_code=404, detail="Объявление не найдено")
+                await ModerationTaskRepository(conn, cache).delete_for_item(
+                    payload.item_id
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise PredictionError("Не удалось закрыть объявление") from exc
+    return {"item_id": payload.item_id, "is_closed": True}

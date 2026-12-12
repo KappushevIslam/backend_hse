@@ -1,8 +1,15 @@
+import random
+import time
+
 from loguru import logger
 
 from exceptions import PredictionError
 from repositories.rules import RuleRepository
 from schemas.predict import PredictRequest
+
+
+def model_think_time() -> float:
+    return random.uniform(0.1, 6.0)
 
 
 class ModerationService:
@@ -17,6 +24,7 @@ class ModerationService:
         self._rules_repository = rules_repository or RuleRepository()
 
     def predict(self, payload: PredictRequest) -> bool:
+        time.sleep(model_think_time())
         try:
             rules = self._rules_repository.get_rules()
         except Exception as exc:

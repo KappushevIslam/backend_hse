@@ -2,3 +2,4 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+markers = ["integration: тесты с внешними сервисами (postgres, redis)"]
