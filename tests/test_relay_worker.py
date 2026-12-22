@@ -18,7 +18,9 @@ from jobs.moderation_worker import (
 from jobs.outbox_relay import BATCH_SIZE, publish_batch
 from repositories.moderation_tasks import ModerationTaskRepository
 from repositories.outbox import OutboxRepository
-from helpers import DSN, reseed, run
+from helpers import DSN, reseed, run, sample
+
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture()
@@ -315,3 +317,52 @@ def test_send_to_dlq_keeps_key_and_source() -> None:
     assert body["error"] == "плохо"
     assert body["attempts"] == 1
     assert "failed_at" in body
+
+
+def test_worker_retries_metric_on_temporary_errors(ids: dict) -> None:
+    calls = {"n": 0}
+
+    def flaky(data: dict) -> bool:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise TemporaryModerationError("модель тормозит")
+        return True
+
+    before_retries = sample("moderation_retries_total")
+    before_completed = sample("moderation_messages_total", {"status": "completed"})
+    before_e2e = sample("moderation_task_e2e_seconds_count")
+
+    run(_run_process(ids["bad"], "flaky-metric", flaky))
+
+    assert calls["n"] == 3
+    assert sample("moderation_retries_total") - before_retries == 2
+    assert sample("moderation_messages_total", {"status": "completed"}) - before_completed == 1
+    assert sample("moderation_task_e2e_seconds_count") - before_e2e == 1
+
+
+def test_worker_dlq_metrics_on_exhausted_retries(ids: dict) -> None:
+    def always_down(data: dict) -> bool:
+        raise TemporaryModerationError("модель лежит")
+
+    before_retries = sample("moderation_retries_total")
+    before_dlq = sample("moderation_dlq_total")
+    before_failed = sample("moderation_messages_total", {"status": "failed"})
+
+    run(_run_process(ids["bad"], "dlq-metric", always_down))
+
+    assert sample("moderation_retries_total") - before_retries == MAX_ATTEMPTS - 1
+    assert sample("moderation_dlq_total") - before_dlq == 1
+    assert sample("moderation_messages_total", {"status": "failed"}) - before_failed == 1
+
+
+def test_worker_dlq_metrics_on_permanent_error(ids: dict) -> None:
+    def bad(data: dict) -> bool:
+        raise PermanentModerationError("объявление удалено")
+
+    before_retries = sample("moderation_retries_total")
+    before_dlq = sample("moderation_dlq_total")
+
+    run(_run_process(ids["bad"], "dlq-perm-metric", bad))
+
+    assert sample("moderation_retries_total") - before_retries == 0
+    assert sample("moderation_dlq_total") - before_dlq == 1

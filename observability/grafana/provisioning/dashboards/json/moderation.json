@@ -1,0 +1,164 @@
+{
+  "uid": "moderation-overview",
+  "title": "Moderation service",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "templating": {"list": []},
+  "panels": [
+    {
+      "id": 1,
+      "title": "RPS по path",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (path) (rate(http_requests_total[1m]))", "legendFormat": "{{path}}"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Доля 5xx",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(http_requests_total{status=~\"5..\"}[1m])) / sum(rate(http_requests_total[1m]))", "legendFormat": "5xx"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Латентность HTTP по path: p50, p95, p99",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 16, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le, path) (rate(http_request_duration_seconds_bucket[1m])))", "legendFormat": "p50 {{path}}"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le, path) (rate(http_request_duration_seconds_bucket[1m])))", "legendFormat": "p95 {{path}}"},
+        {"refId": "C", "expr": "histogram_quantile(0.99, sum by (le, path) (rate(http_request_duration_seconds_bucket[1m])))", "legendFormat": "p99 {{path}}"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "In-flight запросы API",
+      "type": "timeseries",
+      "gridPos": {"x": 16, "y": 8, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "http_in_flight_requests", "legendFormat": "in-flight"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "p99 модели",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(model_prediction_duration_seconds_bucket[1m])))", "legendFormat": "model p99"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Вызовы модели по result",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (result) (rate(model_predictions_total[1m]))", "legendFormat": "{{result}}"}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Cache hit ratio",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(cache_requests_total{result=\"hit\"}[1m])) / sum(rate(cache_requests_total{result=~\"hit|miss\"}[1m]))", "legendFormat": "hit ratio"}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Обращения к кэшу по result",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (result) (rate(cache_requests_total[1m]))", "legendFormat": "{{result}}"}
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Скорость обработки сообщений воркера по status",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (status) (rate(moderation_messages_total[1m]))", "legendFormat": "{{status}}"}
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Ретраи и DLQ",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "rate(moderation_retries_total[1m])", "legendFormat": "retries/s"},
+        {"refId": "B", "expr": "rate(moderation_dlq_total[1m])", "legendFormat": "dlq/s"}
+      ]
+    },
+    {
+      "id": 11,
+      "title": "p99 moderation_task_e2e_seconds",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(moderation_task_e2e_seconds_bucket[1m])))", "legendFormat": "e2e p99"}
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Outbox: размер и возраст самой старой строки",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "outbox_unpublished", "legendFormat": "unpublished"},
+        {"refId": "B", "expr": "outbox_oldest_unpublished_age_seconds", "legendFormat": "oldest age s"}
+      ]
+    },
+    {
+      "id": 13,
+      "title": "SLI доступности /simple_predict (5 минут)",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(http_requests_total{path=\"/simple_predict\", status!~\"5..\"}[5m])) / sum(rate(http_requests_total{path=\"/simple_predict\"}[5m]))", "legendFormat": "availability"}
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Остаток error budget за 30 дней",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [
+        {"refId": "A", "expr": "clamp_min(clamp_max(1 - (sum(rate(http_requests_total{path=\"/simple_predict\", status=~\"5..\"}[30d])) / sum(rate(http_requests_total{path=\"/simple_predict\"}[30d]))) / 0.005, 1), 0)", "legendFormat": "budget remaining"}
+      ]
+    }
+  ]
+}

@@ -10,9 +10,16 @@ import os
 
 from aiokafka import AIOKafkaProducer
 from aiokafka.errors import KafkaError
+from prometheus_client import start_http_server
 
 import asyncpg
 
+from observability.logging import configure_service_logging
+from observability.metrics import (
+    OUTBOX_OLDEST_UNPUBLISHED_AGE_SECONDS,
+    OUTBOX_UNPUBLISHED,
+)
+from observability.trace import trace_context
 from repositories.database import dsn
 from repositories.outbox import OutboxRepository
 
@@ -31,16 +38,39 @@ async def publish_batch(producer: AIOKafkaProducer, limit: int = BATCH_SIZE) -> 
         async with conn.transaction():
             rows = await OutboxRepository(conn).select_unpublished(limit)
             for row in rows:
-                await producer.send_and_wait(
-                    row["topic"],
-                    key=row["key"].encode("utf-8"),
-                    value=json.dumps(row["payload"], ensure_ascii=False).encode("utf-8"),
-                )
+                trace_id = row.get("trace_id") or row["payload"].get("trace_id") or None
+                with trace_context(trace_id):
+                    headers = []
+                    if trace_id:
+                        headers.append(("trace_id", trace_id.encode("utf-8")))
+                    await producer.send_and_wait(
+                        row["topic"],
+                        key=row["key"].encode("utf-8"),
+                        value=json.dumps(row["payload"], ensure_ascii=False).encode("utf-8"),
+                        headers=headers,
+                    )
+                    logger.info("Событие %s отправлено в %s", row["event_id"], row["topic"])
             if rows:
                 await OutboxRepository(conn).mark_published([row["id"] for row in rows])
             return len(rows)
     finally:
         await conn.close()
+
+
+async def refresh_outbox_metrics() -> None:
+    conn = await asyncpg.connect(dsn())
+    try:
+        row = await conn.fetchrow(
+            "SELECT count(*) AS total,"
+            " extract(epoch FROM now() - min(created_at)) AS age"
+            " FROM outbox WHERE published_at IS NULL"
+        )
+    finally:
+        await conn.close()
+    total = int(row["total"]) if row is not None else 0
+    age = float(row["age"]) if row is not None and row["age"] is not None else 0.0
+    OUTBOX_UNPUBLISHED.set(total)
+    OUTBOX_OLDEST_UNPUBLISHED_AGE_SECONDS.set(max(age, 0.0))
 
 
 async def main() -> None:
@@ -51,6 +81,7 @@ async def main() -> None:
             try:
                 logger.info("Relay запущен")
                 while True:
+                    await refresh_outbox_metrics()
                     published = await publish_batch(producer)
                     if published == 0:
                         await asyncio.sleep(POLL_INTERVAL_S)
@@ -63,7 +94,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
+    configure_service_logging("relay")
+    start_http_server(int(os.getenv("RELAY_METRICS_PORT", "8002")))
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

@@ -2,6 +2,7 @@ import asyncio
 import os
 
 import asyncpg
+from prometheus_client import REGISTRY
 
 from repositories.items import ItemRepository
 from repositories.users import UserRepository
@@ -11,6 +12,10 @@ DSN = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/h
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def sample(name: str, labels: dict[str, str] | None = None) -> float:
+    return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
 async def reseed() -> dict[str, int]:

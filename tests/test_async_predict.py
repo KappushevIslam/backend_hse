@@ -9,6 +9,8 @@ from repositories.moderation_tasks import ModerationTaskRepository
 from repositories.outbox import OutboxRepository
 from helpers import DSN, reseed, run
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture()
 def ids() -> dict[str, int]:

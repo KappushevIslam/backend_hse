@@ -1,15 +1,32 @@
+import asyncio
 import random
 import time
 
 from loguru import logger
 
-from exceptions import PredictionError
+from config import (
+    model_delay_max_s,
+    model_delay_min_s,
+    model_failure_rate,
+    model_timeout_s,
+)
+from exceptions import ModelError, ModelTimeoutError, PredictionError
+from observability.metrics import (
+    MODEL_PREDICTION_DURATION_SECONDS,
+    MODEL_PREDICTIONS_TOTAL,
+)
 from repositories.rules import RuleRepository
 from schemas.predict import PredictRequest
 
 
 def model_think_time() -> float:
-    return random.uniform(0.1, 6.0)
+    return random.uniform(model_delay_min_s(), model_delay_max_s())
+
+
+async def _run_model() -> None:
+    await asyncio.sleep(model_think_time())
+    if random.random() < model_failure_rate():
+        raise ModelError("Модель вернула ошибку")
 
 
 class ModerationService:
@@ -23,8 +40,19 @@ class ModerationService:
     def __init__(self, rules_repository: RuleRepository | None = None) -> None:
         self._rules_repository = rules_repository or RuleRepository()
 
-    def predict(self, payload: PredictRequest) -> bool:
-        time.sleep(model_think_time())
+    async def predict(self, payload: PredictRequest) -> bool:
+        started = time.perf_counter()
+        try:
+            async with asyncio.timeout(model_timeout_s()):
+                await _run_model()
+        except TimeoutError as exc:
+            MODEL_PREDICTIONS_TOTAL.labels("timeout").inc()
+            raise ModelTimeoutError("Модель не ответила вовремя") from exc
+        except ModelError:
+            MODEL_PREDICTIONS_TOTAL.labels("error").inc()
+            raise
+        finally:
+            MODEL_PREDICTION_DURATION_SECONDS.observe(time.perf_counter() - started)
         try:
             rules = self._rules_repository.get_rules()
         except Exception as exc:
@@ -34,6 +62,7 @@ class ModerationService:
             not payload.is_verified_seller
             and payload.images_qty < rules.min_images_for_unverified
         )
+        MODEL_PREDICTIONS_TOTAL.labels("violation" if is_violation else "ok").inc()
         logger.bind(seller_id=payload.seller_id, item_id=payload.item_id).info(
             "prediction: violation={}", is_violation
         )

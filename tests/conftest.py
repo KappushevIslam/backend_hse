@@ -9,6 +9,7 @@ class MemoryCache:
 
     def __init__(self) -> None:
         self.data: dict[int, dict] = {}
+        self.predictions: dict[int, bool] = {}
 
     async def get(self, task_id: int) -> dict | None:
         return self.data.get(task_id)
@@ -22,6 +23,18 @@ class MemoryCache:
     async def delete_many(self, task_ids: list[int]) -> None:
         for task_id in task_ids:
             self.data.pop(task_id, None)
+
+    async def get_prediction(self, item_id: int) -> bool | None:
+        return self.predictions.get(item_id)
+
+    async def set_prediction(self, item_id: int, is_violation: bool, ttl: int = 0) -> None:
+        self.predictions[item_id] = is_violation
+
+    async def delete_prediction(self, item_id: int) -> None:
+        self.predictions.pop(item_id, None)
+
+    async def ping(self) -> None:
+        return None
 
 
 @pytest.fixture(autouse=True)

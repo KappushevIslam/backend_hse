@@ -2,4 +2,5 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+asyncio_mode = "auto"
 markers = ["integration: тесты с внешними сервисами (postgres, redis)"]

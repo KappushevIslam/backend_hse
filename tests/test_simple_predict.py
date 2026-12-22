@@ -9,6 +9,8 @@ from main import app
 from repositories.items import ItemRepository
 from repositories.users import UserRepository
 
+pytestmark = pytest.mark.integration
+
 DSN = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/hw")
 
 

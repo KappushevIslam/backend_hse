@@ -1,0 +1,20 @@
+groups:
+  - name: slo
+    rules:
+      - alert: SimplePredictErrorBudgetBurn
+        expr: |
+          (
+            sum(rate(http_requests_total{path="/simple_predict", status=~"5.."}[1h]))
+            / sum(rate(http_requests_total{path="/simple_predict"}[1h]))
+          ) > 0.0144
+          and
+          (
+            sum(rate(http_requests_total{path="/simple_predict", status=~"5.."}[5m]))
+            / sum(rate(http_requests_total{path="/simple_predict"}[5m]))
+          ) > 0.0144
+        labels:
+          severity: warning
+          slo: simple_predict_availability
+        annotations:
+          summary: "Error budget /simple_predict сгорает быстрее 14.4x"
+          description: "Доля 5xx выше 1.44% на окнах 1h и 5m: цель 99.9%, бюджет 0.1%, burn rate 14.4x."
