@@ -9,23 +9,19 @@
 import asyncio
 import fcntl
 import json
-import os
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import asyncpg
 
-from repositories.database import dsn
+from config import database_url, monitor_lock_path, monitor_log_path
 
-LOCK_PATH = "logs/moderation_monitor.lock"
-LOG_PATH = "logs/moderation_monitor.log"
 ALERT_PENDING_S = 600.0
 
 
 async def collect() -> dict:
     """Читает метрики одним подключением: pending, outbox, failed за час."""
-    conn = await asyncpg.connect(dsn())
+    conn = await asyncpg.connect(database_url())
     try:
         pending = await conn.fetchrow(
             "SELECT count(*) AS n, max(extract(epoch FROM now() - created_at)) AS oldest"
@@ -57,8 +53,8 @@ async def collect() -> dict:
 
 
 async def amain() -> int:
-    log_path = Path(os.getenv("MONITOR_LOG", LOG_PATH))
-    lock_path = Path(os.getenv("MONITOR_LOCK", LOCK_PATH))
+    log_path = Path(monitor_log_path())
+    lock_path = Path(monitor_lock_path())
     log_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         lock = open(lock_path, "w")  # noqa: SIM115, держать открытым до конца

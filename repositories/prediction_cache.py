@@ -1,9 +1,6 @@
 import json
-import os
 
-from redis.asyncio import Redis
-
-from config import redis_timeout_s
+from clients.redis import create_redis_client
 
 CACHE_TTL_S = 300
 # TTL 300 секунд: завершённое предсказание не меняется, кэш только разгружает чтения.
@@ -22,13 +19,7 @@ class PredictionCache:
     """Сторадж сохранённых результатов предсказаний в Redis."""
 
     def __init__(self, client=None, url: str | None = None) -> None:
-        timeout = redis_timeout_s()
-        self._client = client or Redis.from_url(
-            url or os.getenv("REDIS_URL", "redis://localhost:6379/0"),
-            decode_responses=True,
-            socket_connect_timeout=timeout,
-            socket_timeout=timeout,
-        )
+        self._client = client or create_redis_client(url)
 
     async def get(self, task_id: int) -> dict | None:
         raw = await self._client.get(_key(task_id))

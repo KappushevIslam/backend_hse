@@ -10,8 +10,14 @@ HTTP_REQUEST_DURATION_SECONDS = Histogram(
     "http_request_duration_seconds",
     "Длительность HTTP-запроса по методу и шаблону маршрута",
     ["method", "path"],
-    # Бакеты покрывают кэш (5 мс) и модель до таймаута 3 с, край 10 с для 5xx.
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10),
+    # Бакеты покрывают ответ из кэша за миллисекунды, работу модели до 6 секунд и таймаут 3 секунды.
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 8, 10),
+)
+HTTP_SUCCESSFUL_REQUEST_DURATION_SECONDS = Histogram(
+    "http_successful_request_duration_seconds",
+    "Длительность успешного (2xx) HTTP-запроса по методу и шаблону маршрута",
+    ["method", "path"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 8, 10),
 )
 HTTP_IN_FLIGHT_REQUESTS = Gauge(
     "http_in_flight_requests", "Запросы, которые сейчас обрабатываются"

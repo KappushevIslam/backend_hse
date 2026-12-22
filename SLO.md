@@ -21,11 +21,11 @@ Error budget: 0.1% от 30 суток — 43 минуты 12 секунд пол
 
 ## Задержка
 
-SLI — доля успешных (2xx) ответов `/simple_predict` быстрее 1 секунды. В Prometheus гистограмма не имеет лейбла статуса, поэтому успешные ответы в k6 считаются отдельно, а PromQL по гистограмме оценивает задержку только для сверки:
+SLI — доля успешных (2xx) ответов `/simple_predict` быстрее 1 секунды. Отдельная гистограмма `http_successful_request_duration_seconds` заполняется только для 2xx, поэтому ошибки не размывают знаменатель и числитель:
 
 ```promql
-sum(rate(http_request_duration_seconds_bucket{path="/simple_predict", le="1.0"}[5m]))
-/ sum(rate(http_request_duration_seconds_count{path="/simple_predict"}[5m]))
+sum(rate(http_successful_request_duration_seconds_bucket{path="/simple_predict", le="1.0"}[5m]))
+/ sum(rate(http_successful_request_duration_seconds_count{path="/simple_predict"}[5m]))
 ```
 
 Цель: 99% запросов быстрее 1 секунды за 30 дней. При плановом трафике 100 RPS бюджет 1% — это 2 592 000 медленных запросов, или 7 часов 12 минут эквивалентной задержки всех запросов.

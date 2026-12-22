@@ -69,6 +69,24 @@ def test_middleware_exception_counts_500_and_releases_in_flight() -> None:
     assert sample("http_in_flight_requests") == pytest.approx(before_gauge)
 
 
+def test_successful_duration_histogram_counts_only_2xx() -> None:
+    client = TestClient(_mini_app(), raise_server_exceptions=False)
+    ok_before = sample(
+        "http_successful_request_duration_seconds_count",
+        {"method": "GET", "path": "/moderation_result/{task_id}"},
+    )
+    assert client.get("/moderation_result/1").status_code == 200
+    assert sample(
+        "http_successful_request_duration_seconds_count",
+        {"method": "GET", "path": "/moderation_result/{task_id}"},
+    ) - ok_before == 1
+    assert client.get("/boom").status_code == 500
+    assert REGISTRY.get_sample_value(
+        "http_successful_request_duration_seconds_count",
+        {"method": "GET", "path": "/boom"},
+    ) is None
+
+
 def test_middleware_skips_health() -> None:
     client = TestClient(_mini_app())
     assert client.get("/health/live").status_code == 200

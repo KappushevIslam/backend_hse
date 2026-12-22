@@ -6,14 +6,17 @@
 import asyncio
 import json
 import logging
-import os
+import signal
 
 from aiokafka import AIOKafkaProducer
 from aiokafka.errors import KafkaError
 from prometheus_client import start_http_server
 
 import asyncpg
+from asyncpg.exceptions import InterfaceError, PostgresError
 
+from clients.kafka import create_producer
+from config import relay_metrics_port
 from observability.logging import configure_service_logging
 from observability.metrics import (
     OUTBOX_OLDEST_UNPUBLISHED_AGE_SECONDS,
@@ -26,7 +29,7 @@ from repositories.outbox import OutboxRepository
 BATCH_SIZE = 100
 POLL_INTERVAL_S = 1.0
 RECONNECT_INTERVAL_S = 5.0
-KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+RECOVERABLE_ERRORS = (KafkaError, OSError, TimeoutError, PostgresError, InterfaceError)
 
 logger = logging.getLogger("outbox_relay")
 
@@ -73,29 +76,61 @@ async def refresh_outbox_metrics() -> None:
     OUTBOX_OLDEST_UNPUBLISHED_AGE_SECONDS.set(max(age, 0.0))
 
 
-async def main() -> None:
-    while True:
-        try:
-            producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP)
-            await producer.start()
+def _install_signal_handlers(
+    loop: asyncio.AbstractEventLoop, stop_event: asyncio.Event
+) -> None:
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop_event.set)
+
+
+async def _wait_or_stop(stop: asyncio.Event, timeout: float) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=timeout)
+    except TimeoutError:
+        pass
+
+
+async def run_relay(stop_event: asyncio.Event | None = None) -> None:
+    stop = stop_event or asyncio.Event()
+    try:
+        while not stop.is_set():
             try:
-                logger.info("Relay запущен")
-                while True:
-                    await refresh_outbox_metrics()
-                    published = await publish_batch(producer)
-                    if published == 0:
-                        await asyncio.sleep(POLL_INTERVAL_S)
-            finally:
-                await producer.stop()
-        except (KafkaError, OSError) as exc:
-            # Kafka или БД недоступна: пишем в лог и пробуем снова, процесс жив.
-            logger.warning("Relay ждет (%s), повтор через %s с", exc, RECONNECT_INTERVAL_S)
-            await asyncio.sleep(RECONNECT_INTERVAL_S)
+                producer = create_producer()
+                await producer.start()
+                try:
+                    logger.info("Relay запущен")
+                    while not stop.is_set():
+                        await refresh_outbox_metrics()
+                        if stop.is_set():
+                            break
+                        published = await publish_batch(producer)
+                        if published == 0 and not stop.is_set():
+                            await _wait_or_stop(stop, POLL_INTERVAL_S)
+                finally:
+                    await producer.stop()
+            except RECOVERABLE_ERRORS as exc:
+                if stop.is_set():
+                    break
+                # Kafka или БД недоступна: пишем в лог и пробуем снова, процесс жив.
+                logger.warning(
+                    "Relay ждет (%s), повтор через %s с", exc, RECONNECT_INTERVAL_S
+                )
+                await _wait_or_stop(stop, RECONNECT_INTERVAL_S)
+    finally:
+        if stop.is_set():
+            logger.info("Relay останавливается")
+            logger.info("Relay остановлен")
+
+
+async def main() -> None:
+    stop_event = asyncio.Event()
+    _install_signal_handlers(asyncio.get_running_loop(), stop_event)
+    await run_relay(stop_event)
 
 
 if __name__ == "__main__":
     configure_service_logging("relay")
-    start_http_server(int(os.getenv("RELAY_METRICS_PORT", "8002")))
+    start_http_server(relay_metrics_port())
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

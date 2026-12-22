@@ -1,13 +1,17 @@
-import os
+import sys
+from pathlib import Path
 
 import psycopg2
 
-DSN = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/hw")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from config import database_url
+
 ITEMS_QTY = 1000
 
 
 def main() -> None:
-    with psycopg2.connect(DSN) as conn, conn.cursor() as cur:
+    with psycopg2.connect(database_url()) as conn, conn.cursor() as cur:
         cur.execute(
             "TRUNCATE moderation_results, outbox, processed_events, items, users"
             " RESTART IDENTITY CASCADE"

@@ -9,6 +9,7 @@ from observability.metrics import (
     HTTP_IN_FLIGHT_REQUESTS,
     HTTP_REQUEST_DURATION_SECONDS,
     HTTP_REQUESTS_TOTAL,
+    HTTP_SUCCESSFUL_REQUEST_DURATION_SECONDS,
 )
 from observability.trace import new_trace_id, trace_context
 
@@ -34,6 +35,10 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
             path = getattr(route, "path", None) or "unmatched"
             HTTP_REQUESTS_TOTAL.labels(method, path, str(status)).inc()
             HTTP_REQUEST_DURATION_SECONDS.labels(method, path).observe(elapsed)
+            if 200 <= status < 300:
+                HTTP_SUCCESSFUL_REQUEST_DURATION_SECONDS.labels(method, path).observe(
+                    elapsed
+                )
 
 
 class TraceIdMiddleware(BaseHTTPMiddleware):

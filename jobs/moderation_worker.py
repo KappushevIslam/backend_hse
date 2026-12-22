@@ -10,16 +10,19 @@ import asyncio
 import inspect
 import json
 import logging
-import os
 import random
+import signal
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.errors import KafkaError
+from asyncpg.exceptions import InterfaceError, PostgresError
 from prometheus_client import start_http_server
 
+from clients.kafka import create_consumer, create_producer
+from config import worker_metrics_port
 from exceptions import ModelError, ModelTimeoutError
 from observability.logging import configure_service_logging
 from observability.metrics import (
@@ -29,7 +32,7 @@ from observability.metrics import (
     MODERATION_TASK_E2E_SECONDS,
 )
 from observability.trace import get_trace_id, trace_context
-from repositories.database import acquire_timeout, get_pool
+from repositories.database import acquire_timeout, close_pool, get_pool
 from repositories.items import ItemRepository
 from repositories.moderation_tasks import (
     MODERATION_DLQ_TOPIC,
@@ -45,12 +48,13 @@ BACKOFF_BASE_S = 0.5
 BACKOFF_MAX_S = 10.0
 BACKOFF_JITTER_S = 1.0
 RECONNECT_INTERVAL_S = 5.0
-KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+POLL_TIMEOUT_MS = 500
 
 logger = logging.getLogger("moderation_worker")
 
 PredictFn = Callable[[dict[str, Any]], bool | Awaitable[bool]]
 SleepFn = Callable[[float], Awaitable[None]]
+RECOVERABLE_ERRORS = (KafkaError, OSError, TimeoutError, PostgresError, InterfaceError)
 
 
 class TemporaryModerationError(Exception):
@@ -246,37 +250,95 @@ async def process_message(
         await consumer.commit()
 
 
-async def main() -> None:
-    pool = await get_pool()
-    while True:
-        try:
-            producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP)
-            await producer.start()
-            consumer = AIOKafkaConsumer(
-                MODERATION_REQUESTS_TOPIC,
-                bootstrap_servers=KAFKA_BOOTSTRAP,
-                group_id=GROUP_ID,
-                enable_auto_commit=False,
-                auto_offset_reset="earliest",
-            )
-            await consumer.start()
+def _install_signal_handlers(
+    loop: asyncio.AbstractEventLoop, stop_event: asyncio.Event
+) -> None:
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop_event.set)
+
+
+async def _wait_or_stop(stop: asyncio.Event, timeout: float) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=timeout)
+    except TimeoutError:
+        pass
+
+
+async def _next_message(consumer: AIOKafkaConsumer) -> Any | None:
+    getmany = getattr(consumer, "getmany", None)
+    if getmany is not None:
+        batches = await getmany(timeout_ms=POLL_TIMEOUT_MS, max_records=1)
+        if isinstance(batches, dict):
+            for records in batches.values():
+                if records:
+                    return records[0]
+            return None
+        if batches:
+            return batches[0] if isinstance(batches, (list, tuple)) else batches
+        return None
+    try:
+        return await asyncio.wait_for(consumer.getone(), timeout=POLL_TIMEOUT_MS / 1000)
+    except TimeoutError:
+        return None
+
+
+async def run_worker(stop_event: asyncio.Event | None = None) -> None:
+    stop = stop_event or asyncio.Event()
+    pool = None
+    try:
+        while not stop.is_set():
+            if pool is None:
+                try:
+                    pool = await get_pool()
+                except RECOVERABLE_ERRORS as exc:
+                    logger.warning(
+                        "Воркер ждет БД (%s), повтор через %s с", exc, RECONNECT_INTERVAL_S
+                    )
+                    await _wait_or_stop(stop, RECONNECT_INTERVAL_S)
+                    continue
+            producer = None
+            consumer = None
             try:
+                producer = create_producer()
+                await producer.start()
+                consumer = create_consumer(MODERATION_REQUESTS_TOPIC, GROUP_ID)
+                await consumer.start()
                 logger.info("Воркер запущен")
-                while True:
-                    msg = await consumer.getone()
+                while not stop.is_set():
+                    msg = await _next_message(consumer)
+                    if msg is None:
+                        continue
                     async with pool.acquire(timeout=acquire_timeout()) as conn:
                         await process_message(conn, producer, consumer, msg)
+            except RECOVERABLE_ERRORS as exc:
+                if stop.is_set():
+                    break
+                logger.warning(
+                    "Воркер ждет (%s), повтор через %s с", exc, RECONNECT_INTERVAL_S
+                )
+                await _wait_or_stop(stop, RECONNECT_INTERVAL_S)
             finally:
-                await consumer.stop()
-                await producer.stop()
-        except (KafkaError, OSError, TimeoutError) as exc:
-            logger.warning("Воркер ждет (%s), повтор через %s с", exc, RECONNECT_INTERVAL_S)
-            await asyncio.sleep(RECONNECT_INTERVAL_S)
+                if consumer is not None:
+                    await consumer.stop()
+                if producer is not None:
+                    await producer.stop()
+    finally:
+        if stop.is_set():
+            logger.info("Воркер останавливается")
+        await close_pool()
+        if stop.is_set():
+            logger.info("Воркер остановлен")
+
+
+async def main() -> None:
+    stop_event = asyncio.Event()
+    _install_signal_handlers(asyncio.get_running_loop(), stop_event)
+    await run_worker(stop_event)
 
 
 if __name__ == "__main__":
     configure_service_logging("worker")
-    start_http_server(int(os.getenv("WORKER_METRICS_PORT", "8001")))
+    start_http_server(worker_metrics_port())
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

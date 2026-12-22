@@ -1,9 +1,10 @@
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from loguru import logger
+
+from config import predictions_log_path
 
 
 def append_audit(handle: str, item_id: int, is_violation: bool) -> None:
@@ -12,7 +13,7 @@ def append_audit(handle: str, item_id: int, is_violation: bool) -> None:
     Ошибка записи не меняет ответ клиенту: функция вызывается через BackgroundTasks.
     """
     try:
-        path = Path(os.getenv("PREDICTIONS_LOG", "logs/predictions.jsonl"))
+        path = Path(predictions_log_path())
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {
             "ts": datetime.now(timezone.utc).isoformat(),

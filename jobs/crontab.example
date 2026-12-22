@@ -3,3 +3,7 @@
 # Cron запускает команду с минимальным PATH из домашней папки,
 # поэтому указываем полный путь к проекту и полный путь к python.
 # */5 * * * * cd /ABSOLUTE/PATH/TO/backend_hse && /usr/bin/python3 -m jobs.moderation_monitor >> logs/cron.log 2>&1
+
+# Очистка старых записей outbox и processed_events раз в час. Замените путь на свой.
+# Advisory lock не дает двум процессам очистки работать одновременно.
+# 0 * * * * cd /ABSOLUTE/PATH/TO/backend_hse && /usr/bin/python3 -m jobs.cleanup >> logs/cron.log 2>&1
