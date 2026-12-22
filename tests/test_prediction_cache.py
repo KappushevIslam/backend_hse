@@ -42,6 +42,22 @@ async def test_get_by_id_cache_miss_reads_db_and_populates_cache() -> None:
     cache.set.assert_awaited_once_with(1, TASK_ROW, CACHE_TTL_S)
 
 
+async def test_get_by_id_does_not_cache_pending() -> None:
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {
+        "task_id": 1,
+        "status": "pending",
+        "is_violation": None,
+        "error_message": None,
+    }
+    cache = make_cache()
+
+    result = await ModerationTaskRepository(conn, cache).get_by_id(1)
+
+    assert result["status"] == "pending"
+    cache.set.assert_not_awaited()
+
+
 async def test_get_by_id_missing_returns_none_without_caching() -> None:
     conn = AsyncMock()
     conn.fetchrow.return_value = None

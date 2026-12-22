@@ -39,6 +39,7 @@ from repositories.moderation_tasks import (
     MODERATION_REQUESTS_TOPIC,
     ModerationTaskRepository,
 )
+from repositories.prediction_cache import PredictionCache
 from schemas.predict import PredictRequest
 from services.moderation import ModerationService
 
@@ -55,6 +56,18 @@ logger = logging.getLogger("moderation_worker")
 PredictFn = Callable[[dict[str, Any]], bool | Awaitable[bool]]
 SleepFn = Callable[[float], Awaitable[None]]
 RECOVERABLE_ERRORS = (KafkaError, OSError, TimeoutError, PostgresError, InterfaceError)
+
+_result_cache: PredictionCache | None = None
+
+
+def _task_repository(conn) -> ModerationTaskRepository:
+    global _result_cache
+    if _result_cache is None:
+        _result_cache = PredictionCache()
+    try:
+        return ModerationTaskRepository(conn, _result_cache)
+    except TypeError:
+        return ModerationTaskRepository(conn)
 
 
 class TemporaryModerationError(Exception):
@@ -136,7 +149,7 @@ async def handle_event(
             raise
         except Exception as exc:
             raise PermanentModerationError(f"Предсказание упало: {exc}") from exc
-        await ModerationTaskRepository(conn).complete(event["task_id"], result)
+        await _task_repository(conn).complete(event["task_id"], result)
         created_at = await conn.fetchval(
             "SELECT created_at FROM moderation_results WHERE id = $1", event["task_id"]
         )
@@ -230,7 +243,7 @@ async def process_message(
             processed, _ = await handle_with_retry(conn, event, predict_fn, sleep)
         except PermanentModerationError as exc:
             await send_to_dlq(dlq_producer, msg, exc, 1, trace_id)
-            await ModerationTaskRepository(conn).fail(
+            await _task_repository(conn).fail(
                 event["task_id"], f"{type(exc).__name__}: {exc}"
             )
             MODERATION_MESSAGES_TOTAL.labels("failed").inc()
@@ -239,7 +252,7 @@ async def process_message(
             return
         except TemporaryModerationError as exc:
             await send_to_dlq(dlq_producer, msg, exc, MAX_ATTEMPTS, trace_id)
-            await ModerationTaskRepository(conn).fail(
+            await _task_repository(conn).fail(
                 event["task_id"], f"{type(exc).__name__}: {exc}"
             )
             MODERATION_MESSAGES_TOTAL.labels("failed").inc()

@@ -48,7 +48,7 @@ class ModerationTaskRepository:
         if row is None:
             return None
         data = dict(row)
-        if self._cache is not None:
+        if self._cache is not None and data["status"] != "pending":
             try:
                 await self._cache.set(task_id, data, CACHE_TTL_S)
             except Exception as exc:

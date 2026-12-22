@@ -66,8 +66,21 @@ def test_repo_serves_cached_after_row_deleted(
 ) -> None:
     task_id = client.post("/async_predict", json={"item_id": ids["bad"]}).json()["task_id"]
 
+    async def finish() -> None:
+        import asyncpg
+
+        from helpers import DSN
+
+        conn = await asyncpg.connect(DSN)
+        try:
+            await ModerationTaskRepository(conn, real_cache).complete(task_id, True)
+        finally:
+            await conn.close()
+
+    run(finish())
+
     first = client.get(f"/moderation_result/{task_id}").json()
-    assert first["status"] == "pending"
+    assert first["status"] == "completed"
 
     async def wipe() -> None:
         import asyncpg

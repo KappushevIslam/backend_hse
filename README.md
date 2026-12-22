@@ -59,6 +59,8 @@ docker compose run --rm k6 run -e RATE=20 -e DURATION=30s -e ITEMS=1000 /scripts
 
 Повторный `GET /moderation_result/1` после завершения задачи отвечает из Redis; `POST /close` удаляет результат из БД и кэша. При `docker compose stop redis` ручка `/simple_predict` продолжает отвечать 200, а после `docker compose start redis` кэш снова работает без перезапуска API. Метрики видны в Prometheus на http://127.0.0.1:9090, дашборд в Grafana на http://127.0.0.1:3000.
 
+Скринкаст итогового прогона (107 секунд): [docs/video/final-work.mp4](docs/video/final-work.mp4). Показаны конфигурация Prometheus и Grafana с JSON дашборда, таблица результатов нагрузочных прогонов, сработавший алерт, сквозной `trace_id` в логах API, relay и воркера, синхронная и асинхронная ручки в Swagger, получение результата модерации, сообщение в Kafka, кэширование в Redis, метрики API и Grafana.
+
 ## База данных
 
 ```
